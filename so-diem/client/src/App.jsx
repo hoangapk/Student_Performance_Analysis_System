@@ -6,6 +6,7 @@ import Tools from './pages/Tools.jsx';
 import AuthPage from './pages/AuthPage.jsx';
 import Dashboard from './pages/Dashboard.jsx';
 import ResultSheet from './components/ResultSheet.jsx';
+import HomePage from './components/HomePage.jsx';
 
 export default function App() {
   const { user, loading } = useAuth();
@@ -13,7 +14,8 @@ export default function App() {
   return (
     <Routes>
       <Route element={<Layout />}>
-        <Route index element={<Home />} />
+        <Route index element={<HomePage />} />
+        <Route path="tinh-gpa" element={<Home />} />
         <Route path="cong-cu" element={<Tools />} />
         <Route
           path="bang-diem-cua-toi"

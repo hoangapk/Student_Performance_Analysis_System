@@ -666,14 +666,14 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                   return (
                     <li
                       key={s.id}
-                      className="rounded-xl border border-slate-200 bg-slate-50/60 transition-colors"
+                      className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/60 transition-all duration-300 ease-out hover:border-slate-300 hover:shadow-xs"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                         <button
                           type="button"
                           onClick={() => toggleSemester(s.id)}
                           aria-expanded={isOpen}
-                          className="flex flex-1 items-center justify-between gap-3 text-left"
+                          className="group flex flex-1 items-center justify-between gap-3 text-left"
                         >
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
@@ -692,6 +692,21 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                               {isOpen ? 'Nhấn để ẩn danh sách môn' : 'Nhấn để xem chi tiết môn học'}
                             </p>
                           </div>
+
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            viewBox="0 0 20 20"
+                            fill="currentColor"
+                            aria-hidden="true"
+                            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-300 ease-out group-hover:text-slate-600 ${isOpen ? 'rotate-180' : 'rotate-0'
+                              }`}
+                          >
+                            <path
+                              fillRule="evenodd"
+                              d="M5.23 7.21a.75.75 0 0 1 1.06.02L10 11.168l3.71-3.938a.75.75 0 1 1 1.08 1.04l-4.25 4.5a.75.75 0 0 1-1.08 0l-4.25-4.5a.75.75 0 0 1 .02-1.06Z"
+                              clipRule="evenodd"
+                            />
+                          </svg>
                         </button>
 
                         <div className="flex items-center gap-3">
@@ -710,62 +725,72 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                         </div>
                       </div>
 
-                      {isOpen && (
-                        <div className="rounded-b-xl border-t border-slate-200 bg-white px-4 py-3">
-                          {courses.length === 0 ? (
-                            <p className="text-xs text-slate-500">Học kỳ này chưa có môn học chi tiết.</p>
-                          ) : (
-                            <div className="overflow-x-auto">
-                              <table className="w-full border-collapse text-left text-sm">
-                                <thead>
-                                  <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500">
-                                    <th className="py-2 pr-3">#</th>
-                                    <th className="py-2 pr-3">Môn học</th>
-                                    <th className="px-2 py-2 text-center">Tín chỉ</th>
-                                    <th className="px-2 py-2 text-center">Điểm /10</th>
-                                    <th className="px-2 py-2 text-center">Điểm chữ</th>
-                                    <th className="py-2 pl-2 text-right">Hệ 4</th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                  {courses.map((c, idx) => {
-                                    const letter = c.letter || '-';
-                                    const badgeColor = LETTER_COLOR[letter] || '#475569';
+                      <div
+                        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${isOpen
+                            ? 'grid-rows-[1fr] opacity-100'
+                            : 'pointer-events-none grid-rows-[0fr] opacity-0'
+                          }`}
+                      >
+                        <div className="min-h-0 overflow-hidden">
+                          <div className="border-t border-slate-200 bg-white px-4 py-3">
+                            {courses.length === 0 ? (
+                              <p className="text-xs text-slate-500">Học kỳ này chưa có môn học chi tiết.</p>
+                            ) : (
+                              <div className="overflow-x-auto">
+                                <table className="w-full border-collapse text-left text-sm">
+                                  <thead>
+                                    <tr className="border-b border-slate-200 text-xs font-bold uppercase tracking-wider text-slate-500">
+                                      <th className="py-2 pr-3">#</th>
+                                      <th className="py-2 pr-3">Môn học</th>
+                                      <th className="px-2 py-2 text-center">Tín chỉ</th>
+                                      <th className="px-2 py-2 text-center">Điểm /10</th>
+                                      <th className="px-2 py-2 text-center">Điểm chữ</th>
+                                      <th className="py-2 pl-2 text-right">Hệ 4</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {courses.map((c, idx) => {
+                                      const letter = c.letter || '-';
+                                      const badgeColor = LETTER_COLOR[letter] || '#475569';
 
-                                    return (
-                                      <tr key={c.id} className="hover:bg-slate-50/80">
-                                        <td className="py-2 pr-3 font-mono text-xs text-slate-400">
-                                          {idx + 1}
-                                        </td>
-                                        <td className="py-2 pr-3 font-medium text-slate-900">
-                                          {c.name}
-                                        </td>
-                                        <td className="px-2 py-2 text-center font-mono text-xs font-semibold text-slate-700">
-                                          {c.credits}
-                                        </td>
-                                        <td className="px-2 py-2 text-center font-mono text-sm font-bold text-slate-900">
-                                          {c.score === null ? '-' : c.score.toFixed(1)}
-                                        </td>
-                                        <td className="px-2 py-2 text-center">
-                                          <span
-                                            className="inline-block rounded px-2 py-0.5 text-xs font-extrabold text-white"
-                                            style={{ backgroundColor: badgeColor }}
-                                          >
-                                            {letter}
-                                          </span>
-                                        </td>
-                                        <td className="py-2 pl-2 text-right font-mono text-sm font-bold text-slate-900">
-                                          {Number(c.point4 ?? 0).toFixed(2)}
-                                        </td>
-                                      </tr>
-                                    );
-                                  })}
-                                </tbody>
-                              </table>
-                            </div>
-                          )}
+                                      return (
+                                        <tr
+                                          key={c.id}
+                                          className="transition-colors duration-150 hover:bg-slate-50/80"
+                                        >
+                                          <td className="py-2 pr-3 font-mono text-xs text-slate-400">
+                                            {idx + 1}
+                                          </td>
+                                          <td className="py-2 pr-3 font-medium text-slate-900">
+                                            {c.name}
+                                          </td>
+                                          <td className="px-2 py-2 text-center font-mono text-xs font-semibold text-slate-700">
+                                            {c.credits}
+                                          </td>
+                                          <td className="px-2 py-2 text-center font-mono text-sm font-bold text-slate-900">
+                                            {c.score === null ? '-' : c.score.toFixed(1)}
+                                          </td>
+                                          <td className="px-2 py-2 text-center">
+                                            <span
+                                              className="inline-block rounded px-2 py-0.5 text-xs font-extrabold text-white"
+                                              style={{ backgroundColor: badgeColor }}
+                                            >
+                                              {letter}
+                                            </span>
+                                          </td>
+                                          <td className="py-2 pl-2 text-right font-mono text-sm font-bold text-slate-900">
+                                            {Number(c.point4 ?? 0).toFixed(2)}
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      )}
+                      </div>
                     </li>
                   );
                 })}

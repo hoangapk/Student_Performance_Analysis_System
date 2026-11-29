@@ -68,7 +68,7 @@ export default function Dashboard() {
 
       {semesters.length === 0 ? (
         <div className="card">
-          <p>Bạn chưa lưu học kỳ nào. Nhập điểm ở trang <Link className="font-semibold text-pine underline" to="/">Tính GPA</Link> rồi bấm "Lưu học kỳ".</p>
+          <p>Bạn chưa lưu học kỳ nào. Nhập điểm ở trang <Link className="font-semibold text-pine underline" to="/tinh-gpa">Tính GPA</Link> rồi bấm "Lưu học kỳ".</p>
         </div>
       ) : (
         <>
