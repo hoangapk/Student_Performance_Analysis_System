@@ -302,20 +302,53 @@ function score10ToPoint4(score) {
 function normalizeCourse(c, idx) {
   const score = toNumberOrNull(c?.score ?? c?.score10);
   const credits = toNumberOrNull(c?.credits) ?? 0;
-  const rawPoint = toNumberOrNull(c?.point ?? c?.gpa4);
-  const point4 = rawPoint !== null ? rawPoint : score10ToPoint4(score);
+  const point4 =
+    score !== null ? score10ToPoint4(score) : (toNumberOrNull(c?.point ?? c?.gpa4) ?? 0);
   const letter =
-    typeof c?.letter === 'string' && c.letter.trim() && c.letter.trim() !== '-'
-      ? c.letter.trim()
-      : score10ToLetter(score);
+    score !== null
+      ? score10ToLetter(score)
+      : typeof c?.letter === 'string' && c.letter.trim() && c.letter.trim() !== '-'
+        ? c.letter.trim()
+        : '-';
 
   return {
-    id: c?.id ?? `course-${idx}`,
+    id: c?.id ?? `course-${idx}-${Date.now()}`,
     name: String(c?.name ?? c?.course_name ?? '').trim() || `Môn học ${idx + 1}`,
     credits,
     score,
     letter,
     point4,
+  };
+}
+
+function recalculateSemester(sem, idx = 0) {
+  const courses = Array.isArray(sem?.courses)
+    ? sem.courses.map((c, cIdx) => normalizeCourse(c, cIdx))
+    : [];
+  const semCredits = courses.reduce((sum, c) => (c.credits > 0 ? sum + c.credits : sum), 0);
+  const semW4 = courses.reduce(
+    (sum, c) => (c.credits > 0 && c.score !== null ? sum + c.point4 * c.credits : sum),
+    0,
+  );
+  const semW10 = courses.reduce(
+    (sum, c) => (c.credits > 0 && c.score !== null ? sum + c.score * c.credits : sum),
+    0,
+  );
+
+  const gpa4 = semCredits > 0 ? semW4 / semCredits : 0;
+  const gpa10 = semCredits > 0 ? semW10 / semCredits : 0;
+  const totalCredits = semCredits;
+  const classification = getClassification(gpa4);
+
+  return {
+    ...sem,
+    id: sem?.id ?? `sem-${idx}`,
+    name: String(sem?.name ?? '').trim() || `Học kỳ ${idx + 1}`,
+    courses,
+    gpa4,
+    gpa10,
+    totalCredits,
+    classification,
   };
 }
 
@@ -331,6 +364,10 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
   const navigate = useNavigate();
   const [semesters, setSemesters] = useState([]);
   const [expandedIds, setExpandedIds] = useState({});
+  const [editingId, setEditingId] = useState(null);
+  const [draftSemester, setDraftSemester] = useState(null);
+  const [savingEditId, setSavingEditId] = useState(null);
+  const [notice, setNotice] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [analysis, setAnalysis] = useState(null);
   const [loadingList, setLoadingList] = useState(false);
@@ -338,9 +375,18 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
   const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState('');
 
+  const persistSemestersCache = useCallback((nextList) => {
+    try {
+      localStorage.setItem(DASHBOARD_CACHE_KEY, JSON.stringify(nextList));
+    } catch {
+      // Bỏ qua nếu trình duyệt chặn localStorage
+    }
+  }, []);
+
   const loadSemesters = useCallback(async () => {
     setLoadingList(true);
     setError('');
+    setNotice('');
     try {
       const data = await api('/semesters');
       const rawList = Array.isArray(data?.semesters) ? data.semesters : [];
@@ -383,20 +429,18 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
       });
 
       setSemesters(list);
+      setEditingId(null);
+      setDraftSemester(null);
       if (list.length > 0) {
         setExpandedIds((prev) => (Object.keys(prev).length > 0 ? prev : { [list[0].id]: true }));
       }
-      try {
-        localStorage.setItem(DASHBOARD_CACHE_KEY, JSON.stringify(list));
-      } catch {
-        // Bỏ qua nếu trình duyệt chặn localStorage
-      }
+      persistSemestersCache(list);
     } catch (e) {
       setError(e.message || 'Không tải được bảng điểm.');
     } finally {
       setLoadingList(false);
     }
-  }, []);
+  }, [persistSemestersCache]);
 
   useEffect(() => {
     if (user) {
@@ -404,6 +448,8 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
     } else if (!authLoading) {
       setSemesters([]);
       setExpandedIds({});
+      setEditingId(null);
+      setDraftSemester(null);
     }
   }, [user, authLoading, loadSemesters]);
 
@@ -417,6 +463,206 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
       next[s.id] = open;
     }
     setExpandedIds(next);
+  };
+
+  const startEditSemester = (sem) => {
+    setError('');
+    setNotice('');
+    setExpandedIds((prev) => ({ ...prev, [sem.id]: true }));
+    setEditingId(sem.id);
+    setDraftSemester({
+      ...sem,
+      name: sem.name,
+      courses: (sem.courses || []).map((c, idx) => ({
+        ...c,
+        id: c.id ?? `course-${idx}`,
+        name: c.name ?? '',
+        creditsInput: String(c.credits ?? ''),
+        scoreInput: c.score === null || c.score === undefined ? '' : String(c.score),
+      })),
+    });
+  };
+
+  const cancelEditSemester = () => {
+    setEditingId(null);
+    setDraftSemester(null);
+    setError('');
+  };
+
+  const handleDraftNameChange = (value) => {
+    setDraftSemester((prev) => (prev ? { ...prev, name: value } : prev));
+  };
+
+  const handleDraftCourseChange = (courseId, field, value) => {
+    setDraftSemester((prev) => {
+      if (!prev) return prev;
+      const nextCourses = prev.courses.map((c) => {
+        if (c.id !== courseId) return c;
+        if (field === 'name') {
+          return { ...c, name: value };
+        }
+        if (field === 'credits') {
+          const parsedCredits = toNumberOrNull(value);
+          return {
+            ...c,
+            creditsInput: value,
+            credits: parsedCredits !== null && parsedCredits >= 0 ? parsedCredits : 0,
+          };
+        }
+        if (field === 'score') {
+          const parsedScore = toNumberOrNull(value);
+          const validScore =
+            parsedScore !== null && parsedScore >= 0 && parsedScore <= 10 ? parsedScore : null;
+          return {
+            ...c,
+            scoreInput: value,
+            score: validScore,
+            letter: score10ToLetter(validScore),
+            point4: score10ToPoint4(validScore),
+          };
+        }
+        return c;
+      });
+      return recalculateSemester({ ...prev, courses: nextCourses });
+    });
+  };
+
+  const handleAddDraftCourse = () => {
+    setDraftSemester((prev) => {
+      if (!prev) return prev;
+      const newCourse = {
+        id: `new-course-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: '',
+        credits: 3,
+        creditsInput: '3',
+        score: 8.0,
+        scoreInput: '8.0',
+        letter: score10ToLetter(8.0),
+        point4: score10ToPoint4(8.0),
+      };
+      return recalculateSemester({ ...prev, courses: [...prev.courses, newCourse] });
+    });
+  };
+
+  const handleRemoveDraftCourse = (courseId) => {
+    setDraftSemester((prev) => {
+      if (!prev) return prev;
+      const nextCourses = prev.courses.filter((c) => c.id !== courseId);
+      return recalculateSemester({ ...prev, courses: nextCourses });
+    });
+  };
+
+  const handleSaveSemesterEdit = async (semId) => {
+    if (!draftSemester) return;
+    const trimmedName = String(draftSemester.name || '').trim();
+    if (!trimmedName) {
+      setError('Tên học kỳ không được để trống.');
+      return;
+    }
+
+    for (let i = 0; i < draftSemester.courses.length; i += 1) {
+      const c = draftSemester.courses[i];
+      const cr = toNumberOrNull(c.creditsInput ?? c.credits);
+      const sc = toNumberOrNull(c.scoreInput ?? c.score);
+      if (!String(c.name || '').trim()) {
+        setError(`Vui lòng nhập tên cho môn học thứ ${i + 1}.`);
+        return;
+      }
+      if (cr === null || cr <= 0) {
+        setError(`Số tín chỉ của môn "${c.name}" phải lớn hơn 0.`);
+        return;
+      }
+      if (sc !== null && (sc < 0 || sc > 10)) {
+        setError(`Điểm thang 10 của môn "${c.name}" phải nằm trong khoảng 0 đến 10.`);
+        return;
+      }
+    }
+
+    const cleanCourses = draftSemester.courses.map((c, idx) => {
+      const cr = toNumberOrNull(c.creditsInput ?? c.credits) ?? 0;
+      const sc = toNumberOrNull(c.scoreInput ?? c.score);
+      return {
+        ...(typeof c.id === 'number' ||
+        (typeof c.id === 'string' &&
+          !c.id.startsWith('new-course-') &&
+          !c.id.startsWith('course-'))
+          ? { id: c.id }
+          : {}),
+        name: String(c.name).trim(),
+        credits: cr,
+        score: sc,
+        letter: score10ToLetter(sc),
+        point4: score10ToPoint4(sc),
+        order: idx,
+      };
+    });
+
+    const updatedSem = recalculateSemester({
+      ...draftSemester,
+      name: trimmedName,
+      courses: cleanCourses,
+    });
+
+    const payload = {
+      name: updatedSem.name,
+      courses: updatedSem.courses,
+      gpa4: Number(updatedSem.gpa4.toFixed(2)),
+      gpa10: Number(updatedSem.gpa10.toFixed(2)),
+      totalCredits: updatedSem.totalCredits,
+      classification: updatedSem.classification,
+    };
+
+    setSavingEditId(semId);
+    setError('');
+    setNotice('');
+
+    let savedOnServer = false;
+    let routeMissing = false;
+
+    for (const method of ['PUT', 'PATCH']) {
+      try {
+        await api(`/semesters/${semId}`, {
+          method,
+          body: payload,
+        });
+        savedOnServer = true;
+        break;
+      } catch (e) {
+        const status = e?.status ?? e?.response?.status;
+        const msg = String(e?.message || '');
+        if (
+          status === 404 ||
+          status === 405 ||
+          msg.includes('404') ||
+          msg.includes('405') ||
+          msg.toLowerCase().includes('not found') ||
+          msg.toLowerCase().includes('cannot put') ||
+          msg.toLowerCase().includes('cannot patch')
+        ) {
+          routeMissing = true;
+          continue;
+        }
+        setError(msg || 'Không thể lưu thay đổi học kỳ.');
+        setSavingEditId(null);
+        return;
+      }
+    }
+
+    const nextSemesters = semesters.map((s) => (s.id === semId ? updatedSem : s));
+    setSemesters(nextSemesters);
+    persistSemestersCache(nextSemesters);
+    setAnalysis(null);
+    setEditingId(null);
+    setDraftSemester(null);
+    setSavingEditId(null);
+
+    if (savedOnServer) {
+      setNotice(`Đã cập nhật học kỳ "${updatedSem.name}".`);
+    } else if (routeMissing) {
+      setNotice(
+        `Đã cập nhật "${updatedSem.name}" trên giao diện & bộ nhớ trình duyệt (backend chưa có route PUT/PATCH).`,
+      );
+    }
   };
 
   const handleAnalyzeAll = async () => {
@@ -437,6 +683,10 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
     setDeletingId(id);
     try {
       await api(`/semesters/${id}`, { method: 'DELETE' });
+      if (editingId === id) {
+        setEditingId(null);
+        setDraftSemester(null);
+      }
       setAnalysis(null);
       await loadSemesters();
     } catch (e) {
@@ -602,6 +852,12 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
         </p>
       )}
 
+      {notice && (
+        <p role="status" className="text-sm font-medium text-emerald-700">
+          {notice}
+        </p>
+      )}
+
       {semesters.length === 0 ? (
         <div className="card">
           <p className="text-sm text-slate-700">
@@ -624,7 +880,7 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                   Chi tiết các học kỳ &amp; môn học
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Bấm vào từng học kỳ để xem hoặc thu gọn bảng điểm chi tiết từng môn.
+                  Bấm vào từng học kỳ để xem bảng điểm hoặc bấm &ldquo;Sửa&rdquo; để chỉnh sửa trực tiếp ngay tại đây.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -660,13 +916,19 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
             ) : (
               <ul className="space-y-3">
                 {filteredSemesters.map((s) => {
-                  const courses = Array.isArray(s?.courses) ? s.courses : [];
-                  const isOpen = Boolean(expandedIds[s.id]);
+                  const isEditing = editingId === s.id && draftSemester?.id === s.id;
+                  const activeSem = isEditing ? draftSemester : s;
+                  const courses = Array.isArray(activeSem?.courses) ? activeSem.courses : [];
+                  const isOpen = Boolean(expandedIds[s.id]) || isEditing;
 
                   return (
                     <li
                       key={s.id}
-                      className="overflow-hidden rounded-xl border border-slate-200 bg-slate-50/60 transition-all duration-300 ease-out hover:border-slate-300 hover:shadow-xs"
+                      className={`overflow-hidden rounded-xl border transition-all duration-300 ease-out ${
+                        isEditing
+                          ? 'border-teal-400 bg-teal-50/30 shadow-sm'
+                          : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:shadow-xs'
+                      }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                         <button
@@ -677,18 +939,23 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                         >
                           <div>
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-bold text-slate-900">{s.name}</span>
+                              <span className="font-bold text-slate-900">{activeSem.name}</span>
                               <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold text-slate-700 ring-1 ring-slate-200">
-                                {courses.length} môn · {s.totalCredits} TC
+                                {courses.length} môn · {activeSem.totalCredits} TC
                               </span>
-                              {s.classification && (
+                              {activeSem.classification && (
                                 <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200">
-                                  {s.classification}
+                                  {activeSem.classification}
+                                </span>
+                              )}
+                              {isEditing && (
+                                <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
+                                  Đang chỉnh sửa
                                 </span>
                               )}
                             </div>
                             <p className="mt-0.5 text-xs text-slate-500">
-                              TB thang 10: {Number(s.gpa10 ?? 0).toFixed(2)} ·{' '}
+                              TB thang 10: {Number(activeSem.gpa10 ?? 0).toFixed(2)} ·{' '}
                               {isOpen ? 'Nhấn để ẩn danh sách môn' : 'Nhấn để xem chi tiết môn học'}
                             </p>
                           </div>
@@ -698,8 +965,9 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                             viewBox="0 0 20 20"
                             fill="currentColor"
                             aria-hidden="true"
-                            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-300 ease-out group-hover:text-slate-600 ${isOpen ? 'rotate-180' : 'rotate-0'
-                              }`}
+                            className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-300 ease-out group-hover:text-slate-600 ${
+                              isOpen ? 'rotate-180' : 'rotate-0'
+                            }`}
                           >
                             <path
                               fillRule="evenodd"
@@ -709,15 +977,44 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                           </svg>
                         </button>
 
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2 sm:gap-3">
                           <p className="text-lg font-extrabold text-slate-900">
-                            {Number(s.gpa4 ?? 0).toFixed(2)}
+                            {Number(activeSem.gpa4 ?? 0).toFixed(2)}
                             <span className="text-sm font-medium text-slate-500"> / 4</span>
                           </p>
+                          {!isEditing ? (
+                            <button
+                              type="button"
+                              className="btn-ghost !px-2.5 !py-1 text-xs"
+                              disabled={Boolean(editingId) || deletingId === s.id}
+                              onClick={() => startEditSemester(s)}
+                            >
+                              Sửa
+                            </button>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn-primary !px-2.5 !py-1 text-xs"
+                                disabled={savingEditId === s.id}
+                                onClick={() => handleSaveSemesterEdit(s.id)}
+                              >
+                                {savingEditId === s.id ? 'Đang lưu…' : 'Lưu'}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn-ghost !px-2.5 !py-1 text-xs"
+                                disabled={savingEditId === s.id}
+                                onClick={cancelEditSemester}
+                              >
+                                Hủy
+                              </button>
+                            </>
+                          )}
                           <button
                             type="button"
                             className="btn-ghost !px-2.5 !py-1 text-xs"
-                            disabled={deletingId === s.id}
+                            disabled={deletingId === s.id || savingEditId === s.id}
                             onClick={() => handleDeleteSemester(s.id, s.name)}
                           >
                             {deletingId === s.id ? 'Đang xóa…' : 'Xóa'}
@@ -726,15 +1023,40 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                       </div>
 
                       <div
-                        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${isOpen
+                        className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                          isOpen
                             ? 'grid-rows-[1fr] opacity-100'
                             : 'pointer-events-none grid-rows-[0fr] opacity-0'
-                          }`}
+                        }`}
                       >
                         <div className="min-h-0 overflow-hidden">
-                          <div className="border-t border-slate-200 bg-white px-4 py-3">
+                          <div className="border-t border-slate-200 bg-white px-4 py-3 space-y-3">
+                            {isEditing && (
+                              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-3 ring-1 ring-slate-200">
+                                <label className="flex flex-1 min-w-[14rem] flex-col gap-1 text-xs font-semibold text-slate-700">
+                                  Tên học kỳ
+                                  <input
+                                    type="text"
+                                    className="field !py-1.5 text-sm font-medium text-slate-900"
+                                    value={activeSem.name}
+                                    onChange={(e) => handleDraftNameChange(e.target.value)}
+                                    placeholder="Ví dụ: HK1 2025-2026"
+                                  />
+                                </label>
+                                <button
+                                  type="button"
+                                  className="btn-ghost !px-3 !py-1.5 text-xs font-semibold"
+                                  onClick={handleAddDraftCourse}
+                                >
+                                  + Thêm môn học
+                                </button>
+                              </div>
+                            )}
+
                             {courses.length === 0 ? (
-                              <p className="text-xs text-slate-500">Học kỳ này chưa có môn học chi tiết.</p>
+                              <p className="text-xs text-slate-500">
+                                Học kỳ này chưa có môn học chi tiết.
+                              </p>
                             ) : (
                               <div className="overflow-x-auto">
                                 <table className="w-full border-collapse text-left text-sm">
@@ -746,6 +1068,7 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                                       <th className="px-2 py-2 text-center">Điểm /10</th>
                                       <th className="px-2 py-2 text-center">Điểm chữ</th>
                                       <th className="py-2 pl-2 text-right">Hệ 4</th>
+                                      {isEditing && <th className="py-2 pl-2 text-right">Thao tác</th>}
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y divide-slate-100">
@@ -762,13 +1085,64 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                                             {idx + 1}
                                           </td>
                                           <td className="py-2 pr-3 font-medium text-slate-900">
-                                            {c.name}
+                                            {isEditing ? (
+                                              <input
+                                                type="text"
+                                                aria-label={`Tên môn thứ ${idx + 1}`}
+                                                className="field !w-full !min-w-[11rem] !py-1 text-sm"
+                                                value={c.name}
+                                                placeholder="Tên môn học"
+                                                onChange={(e) =>
+                                                  handleDraftCourseChange(c.id, 'name', e.target.value)
+                                                }
+                                              />
+                                            ) : (
+                                              c.name
+                                            )}
                                           </td>
                                           <td className="px-2 py-2 text-center font-mono text-xs font-semibold text-slate-700">
-                                            {c.credits}
+                                            {isEditing ? (
+                                              <input
+                                                type="number"
+                                                step="0.5"
+                                                min="0"
+                                                max="20"
+                                                aria-label={`Tín chỉ môn thứ ${idx + 1}`}
+                                                className="field !mx-auto !w-20 !py-1 text-center font-mono text-xs"
+                                                value={c.creditsInput ?? c.credits}
+                                                onChange={(e) =>
+                                                  handleDraftCourseChange(
+                                                    c.id,
+                                                    'credits',
+                                                    e.target.value,
+                                                  )
+                                                }
+                                              />
+                                            ) : (
+                                              c.credits
+                                            )}
                                           </td>
                                           <td className="px-2 py-2 text-center font-mono text-sm font-bold text-slate-900">
-                                            {c.score === null ? '-' : c.score.toFixed(1)}
+                                            {isEditing ? (
+                                              <input
+                                                type="number"
+                                                step="0.1"
+                                                min="0"
+                                                max="10"
+                                                aria-label={`Điểm thang 10 môn thứ ${idx + 1}`}
+                                                className="field !mx-auto !w-20 !py-1 text-center font-mono text-xs font-bold"
+                                                value={
+                                                  c.scoreInput ?? (c.score === null ? '' : c.score)
+                                                }
+                                                onChange={(e) =>
+                                                  handleDraftCourseChange(c.id, 'score', e.target.value)
+                                                }
+                                              />
+                                            ) : c.score === null ? (
+                                              '-'
+                                            ) : (
+                                              c.score.toFixed(1)
+                                            )}
                                           </td>
                                           <td className="px-2 py-2 text-center">
                                             <span
@@ -781,6 +1155,18 @@ export function MyTranscriptBoard({ user, authLoading = false }) {
                                           <td className="py-2 pl-2 text-right font-mono text-sm font-bold text-slate-900">
                                             {Number(c.point4 ?? 0).toFixed(2)}
                                           </td>
+                                          {isEditing && (
+                                            <td className="py-2 pl-2 text-right">
+                                              <button
+                                                type="button"
+                                                className="btn-ghost !px-2 !py-1 text-xs text-rose-600 hover:bg-rose-50"
+                                                onClick={() => handleRemoveDraftCourse(c.id)}
+                                                title="Xóa môn học này"
+                                              >
+                                                Xóa
+                                              </button>
+                                            </td>
+                                          )}
                                         </tr>
                                       );
                                     })}
@@ -910,116 +1296,95 @@ export default function ResultSheet({
 
               <dl className="grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-md bg-slate-50 px-2 py-2 ring-1 ring-inset ring-slate-200/70">
-                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    TB thang 10
-                  </dt>
-                  <dd className="text-lg font-extrabold text-slate-900">
+                  <dt className="text-[11px] font-semibold text-slate-500">TB thang 10</dt>
+                  <dd className="mt-0.5 font-mono text-sm font-extrabold text-slate-900">
                     {Number(safeSummary.gpa10 ?? 0).toFixed(2)}
                   </dd>
                 </div>
                 <div className="rounded-md bg-slate-50 px-2 py-2 ring-1 ring-inset ring-slate-200/70">
-                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    Tín chỉ
-                  </dt>
-                  <dd className="text-lg font-extrabold text-slate-900">
-                    {safeSummary.gradedCredits ?? 0}
+                  <dt className="text-[11px] font-semibold text-slate-500">Tín chỉ</dt>
+                  <dd className="mt-0.5 font-mono text-sm font-extrabold text-slate-900">
+                    {Number(safeSummary.totalCredits ?? 0)}
                   </dd>
                 </div>
                 <div className="rounded-md bg-slate-50 px-2 py-2 ring-1 ring-inset ring-slate-200/70">
-                  <dt className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                    Đã nhập
-                  </dt>
-                  <dd className="text-lg font-extrabold text-slate-900">
-                    {safeSummary.completionRate ?? 0}%
+                  <dt className="text-[11px] font-semibold text-slate-500">Số môn</dt>
+                  <dd className="mt-0.5 font-mono text-sm font-extrabold text-slate-900">
+                    {Number(safeSummary.totalCourses ?? 0)}
                   </dd>
                 </div>
               </dl>
 
               {letters.length > 0 && (
-                <div>
-                  <p className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">
+                <div className="space-y-2">
+                  <p className="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Phân bố điểm chữ
                   </p>
                   <ul className="space-y-1.5">
-                    {letters.map((l) => (
-                      <li key={l} className="flex items-center gap-2 text-sm">
-                        <span className="w-7 font-bold">{l}</span>
-                        <span
-                          className="h-3 rounded-sm transition-all duration-300"
-                          style={{
-                            width: `${(distribution[l] / maxCount) * 100}%`,
-                            minWidth: 8,
-                            background: LETTER_COLOR[l] || '#2563eb',
-                          }}
-                        />
-                        <span className="text-xs font-semibold text-slate-600">{distribution[l]}</span>
-                      </li>
-                    ))}
+                    {letters.map((l) => {
+                      const count = distribution[l] || 0;
+                      const widthPct = Math.max(8, Math.round((count / maxCount) * 100));
+                      const color = LETTER_COLOR[l] || '#475569';
+                      return (
+                        <li key={l} className="flex items-center gap-2 text-xs">
+                          <span className="w-7 font-mono font-bold text-slate-700">{l}</span>
+                          <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full rounded-full transition-all duration-300"
+                              style={{ width: `${widthPct}%`, backgroundColor: color }}
+                            />
+                          </div>
+                          <span className="w-6 text-right font-mono font-semibold text-slate-600">
+                            {count}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}
 
-              {safeSummary.highest && (
-                <p className="border-t border-slate-200 pt-3 text-sm leading-relaxed">
-                  <span className="font-semibold text-[#1F7A4D]">Cao nhất:</span>{' '}
-                  {safeSummary.highest.label} ({safeSummary.highest.score})
-                  {safeSummary.lowest && safeSummary.lowest.label !== safeSummary.highest.label && (
-                    <>
-                      <br />
-                      <span className="font-semibold text-[#8A5A07]">Thấp nhất:</span>{' '}
-                      {safeSummary.lowest.label} ({safeSummary.lowest.score})
-                    </>
-                  )}
-                </p>
-              )}
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  className="btn-primary flex-1"
+                  disabled={isBusy}
+                  onClick={handleSave}
+                >
+                  {saving ? 'Đang lưu…' : 'Lưu học kỳ'}
+                </button>
+                {typeof onAnalyze === 'function' && (
+                  <button
+                    type="button"
+                    className="btn-ghost"
+                    disabled={isBusy}
+                    onClick={onAnalyze}
+                  >
+                    Phân tích AI
+                  </button>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="mt-3 rounded-md border-2 border-dashed border-slate-200 p-5 text-sm text-slate-600">
-              Nhập điểm ít nhất một môn rồi bấm &ldquo;Tính GPA&rdquo; để xem phiếu điểm, phân bố điểm chữ và nhận xét tại đây.
-            </div>
+            <p className="mt-3 text-sm text-slate-600">
+              Nhập tên môn, tín chỉ và điểm thang 10 để xem GPA tạm tính.
+            </p>
           )}
 
-          <div className="mt-5 grid gap-2">
-            {typeof onAnalyze === 'function' && (
-              <button
-                type="button"
-                className="btn-primary w-full"
-                onClick={onAnalyze}
-                disabled={isBusy || !has}
-              >
-                {busy === 'ai' ? 'AI đang phân tích…' : 'Phân tích bằng AI'}
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-ghost w-full"
-              onClick={handleSave}
-              disabled={isBusy || (!has && Boolean(user))}
-            >
-              {busy === 'save' || saving
-                ? 'Đang lưu…'
-                : user
-                  ? 'Lưu học kỳ'
-                  : 'Đăng nhập để lưu'}
-            </button>
-          </div>
-
           {displayError && (
-            <p role="alert" className="mt-3 text-sm font-medium text-rose-600">
+            <p role="alert" className="mt-3 text-xs font-medium text-rose-600">
               {displayError}
             </p>
           )}
           {displayNotice && (
-            <p role="status" className="mt-3 text-sm font-medium text-emerald-700">
+            <p role="status" className="mt-3 text-xs font-medium text-emerald-700">
               {displayNotice}
             </p>
           )}
         </aside>
       )}
 
-      {(showTranscript || defaultShowTranscript) && (
-        <MyTranscriptBoard user={user} authLoading={authLoading} />
-      )}
+      {showTranscript && <MyTranscriptBoard user={user} authLoading={authLoading} />}
     </div>
   );
 }
