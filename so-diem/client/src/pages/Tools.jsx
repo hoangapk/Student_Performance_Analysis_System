@@ -345,7 +345,7 @@ function ExpectedGpa() {
             </div>
             <div>
               <h2 className="text-lg font-bold tracking-tight text-slate-900">
-                Dự phóng GPA tích lũy
+                Dự phòng GPA tích lũy
               </h2>
               <p className="text-sm text-slate-500">
                 Xác định điểm trung bình (hệ 4) cần duy trì cho các tín chỉ còn lại.
